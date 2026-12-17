@@ -139,13 +139,21 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
 
   // ─── Parse d'un XLSX via import dynamique de SheetJS ────────────────
   // Nécessite: npm install xlsx
-  // Si la lib n'est pas installée, on affiche un message clair.
+  // IMPORTANT : on utilise le trick `new Function(...)` pour que Rollup/Vite
+  // ne cherche PAS à résoudre xlsx à build-time. Sinon, si xlsx n'est pas
+  // installé, le build Vercel échoue avec "Cannot resolve module xlsx".
+  // Au runtime, si xlsx est installé → ça marche. Sinon, catch → message clair.
   const parseXlsx = async (file: File): Promise<string[][]> => {
     try {
-      // Import dynamique → si xlsx n'est pas installée, erreur capturée
-      const XLSX = await import('xlsx').catch(() => null);
+      // `new Function` empêche Rollup d'analyser statiquement cet import
+      // (sinon il essaie de résoudre 'xlsx' et fail le build s'il manque)
+      const XLSX: any = await new Function(
+        'return import("xlsx").catch(() => null)'
+      )();
       if (!XLSX) {
-        throw new Error('Lib xlsx non installée. Lance `npm install xlsx` puis relance le dev server.');
+        throw new Error(
+          "L'import Excel nécessite la lib xlsx. Pour l'activer : `npm install xlsx --legacy-peer-deps` puis redéployer. En attendant, utilisez le format CSV."
+        );
       }
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: 'array' });
@@ -153,7 +161,7 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
       const sheet = workbook.Sheets[sheetName];
       // header:1 retourne un array de arrays (comme un CSV parsé)
       const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-      return rows.map(row => row.map(cell => String(cell ?? '').trim()));
+      return rows.map((row: any[]) => row.map((cell) => String(cell ?? '').trim()));
     } catch (err: any) {
       throw new Error(err?.message ?? 'Erreur lecture XLSX');
     }
