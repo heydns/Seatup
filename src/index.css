@@ -119,11 +119,10 @@
 
   body {
     @apply bg-background text-foreground font-inter antialiased;
-    background-image: url('/lovable-uploads/d87759f4-9157-412d-b777-5836fa79e17d.png');
-    background-attachment: fixed;
-    background-size: contain;
-    background-position: center;
-    background-repeat: no-repeat;
+    /* Fix flicker transition entre pages : on vire l'image de fond
+       body (leftover Lovable) qui apparaissait pendant les switch
+       d'espace (CSE → Back-office SeatUp notamment). Les pages qui
+       veulent un fond stylé (PublicHomepage) le définissent elles-mêmes. */
   }
   
   h1, h2, h3, h4, h5, h6 {
