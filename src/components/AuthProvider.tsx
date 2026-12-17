@@ -209,10 +209,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    // Fix bug "Chargement du profil à l'infini" :
+    // Supabase n'émet pas toujours INITIAL_SESSION quand la session est
+    // restaurée depuis le storage. Donc on fetch le profile DIRECTEMENT ici
+    // au lieu d'attendre un event qui peut ne jamais venir.
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
       setSession(session);
       setUser(session?.user ?? null);
-      if (!session) {
+
+      if (!session?.user) {
+        setLoading(false);
+        return;
+      }
+
+      // Fetch direct du profile (idem logique onAuthStateChange)
+      try {
+        const { data: profile, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        if (error) {
+          console.error('[AuthProvider:init] Error fetching profile:', error);
+        } else if (profile) {
+          setUserProfile({ ...profile, user_id: profile.id } as UserProfile);
+        }
+      } catch (err) {
+        console.error('[AuthProvider:init] Profile fetch error:', err);
+      } finally {
         setLoading(false);
       }
     });
