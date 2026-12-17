@@ -82,7 +82,13 @@ export const Header = () => {
                     <DropdownMenuItem asChild>
                       <Link to="/home" className="flex items-center gap-2 w-full">
                         <User className="h-4 w-4" />
-                        Mon compte
+                        Mon espace
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link to="/mon-profil" className="flex items-center gap-2 w-full">
+                        <User className="h-4 w-4" />
+                        Modifier mon profil
                       </Link>
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={handleSignOut} className="flex items-center gap-2 text-destructive focus:text-destructive">

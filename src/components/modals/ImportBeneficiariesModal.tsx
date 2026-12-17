@@ -43,7 +43,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Colonnes attendues (V1.1 : ajout du champ "tag" selon retour Alex)
+// tag est optionnel : si absent, pas de blocage
 const EXPECTED_COLUMNS = ['identifier', 'first_name', 'last_name', 'email'] as const;
+const OPTIONAL_COLUMNS = ['tag'] as const;
 
 interface Props {
   open: boolean;
@@ -60,6 +63,7 @@ interface ParsedRow {
   first_name: string;
   last_name: string;
   email: string;
+  tag: string; // V1.1 : nouveau champ (optionnel)
   errors: string[];
   isDuplicate: boolean;
   isDuplicateInDb: boolean;
@@ -120,10 +124,11 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
   // ─── Téléchargement du template CSV ─────────────────────────────────
   const downloadTemplate = () => {
     const csv =
-      'identifier,first_name,last_name,email\n' +
-      'AB001,Marie,Dupont,marie.dupont@entreprise.fr\n' +
-      'AB002,Thomas,Martin,thomas.martin@entreprise.fr\n';
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      'identifier,first_name,last_name,email,tag\n' +
+      'AB001,Marie,Dupont,marie.dupont@entreprise.fr,direction\n' +
+      'AB002,Thomas,Martin,thomas.martin@entreprise.fr,tech\n' +
+      'AB003,Sophie,Durand,sophie.durand@entreprise.fr,\n';
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -132,35 +137,69 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
     URL.revokeObjectURL(url);
   };
 
+  // ─── Parse d'un XLSX via import dynamique de SheetJS ────────────────
+  // Nécessite: npm install xlsx
+  // Si la lib n'est pas installée, on affiche un message clair.
+  const parseXlsx = async (file: File): Promise<string[][]> => {
+    try {
+      // Import dynamique → si xlsx n'est pas installée, erreur capturée
+      const XLSX = await import('xlsx').catch(() => null);
+      if (!XLSX) {
+        throw new Error('Lib xlsx non installée. Lance `npm install xlsx` puis relance le dev server.');
+      }
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array' });
+      const sheetName = workbook.SheetNames[0];
+      const sheet = workbook.Sheets[sheetName];
+      // header:1 retourne un array de arrays (comme un CSV parsé)
+      const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      return rows.map(row => row.map(cell => String(cell ?? '').trim()));
+    } catch (err: any) {
+      throw new Error(err?.message ?? 'Erreur lecture XLSX');
+    }
+  };
+
   // ─── Parse + valide le fichier uploadé ──────────────────────────────
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const isXlsx = /\.xlsx?$/i.test(file.name);
-    if (isXlsx) {
-      toast.error('Format Excel (.xlsx) non supporté en V1 — convertissez en CSV (Fichier → Enregistrer sous → CSV).');
-      return;
-    }
+    const isCsv = /\.csv$/i.test(file.name);
 
-    if (!/\.csv$/i.test(file.name)) {
-      toast.error('Fichier non reconnu. Utilisez un .csv.');
+    if (!isXlsx && !isCsv) {
+      toast.error('Format non reconnu. Utilisez un fichier CSV (.csv) ou Excel (.xlsx).');
       return;
     }
 
     setIsProcessing(true);
     try {
-      const text = await file.text();
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      // Parse selon le format
+      let rowsArray: string[][] = [];
 
-      if (lines.length < 2) {
+      if (isXlsx) {
+        try {
+          rowsArray = await parseXlsx(file);
+        } catch (err: any) {
+          toast.error(err.message || 'Impossible de lire le fichier Excel.', { duration: 8000 });
+          setIsProcessing(false);
+          return;
+        }
+      } else {
+        // CSV
+        const text = await file.text();
+        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        rowsArray = lines.map(parseCsvLine);
+      }
+
+      if (rowsArray.length < 2) {
         toast.error('Fichier vide ou invalide');
         setIsProcessing(false);
         return;
       }
 
       // Validation de l'en-tête
-      const header = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+      const header = rowsArray[0].map((h) => h.toLowerCase().trim());
       const missingCols = EXPECTED_COLUMNS.filter((col) => !header.includes(col));
       if (missingCols.length > 0) {
         toast.error(
@@ -171,19 +210,20 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
         return;
       }
 
-      const colIdx: Record<typeof EXPECTED_COLUMNS[number], number> = {
+      const colIdx: Record<string, number> = {
         identifier: header.indexOf('identifier'),
         first_name: header.indexOf('first_name'),
         last_name: header.indexOf('last_name'),
         email: header.indexOf('email'),
+        tag: header.indexOf('tag'), // -1 si pas présent (optionnel)
       };
 
       // Parse les lignes
       const parsedRows: ParsedRow[] = [];
       const emailsInFile = new Map<string, number[]>(); // email → lignes
 
-      for (let i = 1; i < lines.length; i++) {
-        const cells = parseCsvLine(lines[i]);
+      for (let i = 1; i < rowsArray.length; i++) {
+        const cells = rowsArray[i];
         const line = i + 1; // 1-indexed, +1 car on skip l'en-tête
         const row: ParsedRow = {
           line,
@@ -191,6 +231,7 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
           first_name: cells[colIdx.first_name] ?? '',
           last_name: cells[colIdx.last_name] ?? '',
           email: (cells[colIdx.email] ?? '').toLowerCase(),
+          tag: colIdx.tag >= 0 ? (cells[colIdx.tag] ?? '') : '',
           errors: [],
           isDuplicate: false,
           isDuplicateInDb: false,
@@ -280,6 +321,7 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
         first_name: r.first_name,
         last_name: r.last_name,
         identifier: r.identifier,
+        tag: r.tag || null,
         role: 'beneficiary',
       }));
 
@@ -354,8 +396,9 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
             <Alert>
               <FileText className="h-4 w-4" />
               <AlertDescription>
-                Format attendu : <strong>CSV</strong> avec les colonnes{' '}
-                <code className="text-xs bg-muted px-1 rounded">identifier, first_name, last_name, email</code>.
+                Formats acceptés : <strong>CSV</strong> ou <strong>Excel (.xlsx)</strong><br />
+                Colonnes requises : <code className="text-xs bg-muted px-1 rounded">identifier, first_name, last_name, email</code><br />
+                Colonne optionnelle : <code className="text-xs bg-muted px-1 rounded">tag</code>
                 <br />
                 <button
                   onClick={downloadTemplate}
@@ -386,7 +429,7 @@ export const ImportBeneficiariesModal = ({ open, onOpenChange, cseCompanyId, onS
                 <p className="font-medium">
                   {isProcessing ? 'Analyse en cours...' : 'Cliquez pour sélectionner un fichier'}
                 </p>
-                <p className="text-sm text-muted-foreground mt-1">CSV uniquement — max 10 MB</p>
+                <p className="text-sm text-muted-foreground mt-1">CSV ou Excel (.xlsx) — max 10 MB</p>
               </label>
             </div>
           </div>

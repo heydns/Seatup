@@ -42,8 +42,9 @@ import SendCommunicationModal from '@/components/modals/SendCommunicationModal';
 import { ImportBeneficiariesModal } from '@/components/modals/ImportBeneficiariesModal';
 import { PeriodFilter, defaultPeriod, type PeriodRange } from '@/components/PeriodFilter';
 import { PermissionGate } from '@/hooks/useHasPermission';
-import { Download, Mail, Upload } from 'lucide-react';
+import { Download, Mail, Upload, ShieldCheck } from 'lucide-react';
 import { SpaceSwitcher } from '@/components/SpaceSwitcher';
+import { Link } from 'react-router-dom';
 
 /**
  * CSEAdminDashboard v2 — Prio 1 + Prio 2 CSE
@@ -372,6 +373,14 @@ const CSEAdminDashboard = () => {
                 Exporter
               </Button>
             </PermissionGate>
+            <PermissionGate permission="cse:manage_admins">
+              <Link to="/dashboard/cse/admins">
+                <Button variant="outline" size="lg" className="gap-2">
+                  <ShieldCheck className="h-4 w-4" />
+                  Gérer les admins
+                </Button>
+              </Link>
+            </PermissionGate>
           </div>
           <PeriodFilter value={period} onChange={setPeriod} />
         </div>
@@ -647,7 +656,12 @@ const CSEAdminDashboard = () => {
                         className="font-medium cursor-pointer"
                         onClick={() => setSelectedBen(b)}
                       >
-                        {b.first_name ?? '—'} {b.last_name ?? ''}
+                        {/* Fix Alex #8 : fallback sur partie locale de l'email
+                            quand first_name/last_name sont null (import CSV
+                            sans ces champs par exemple) */}
+                        {(b.first_name || b.last_name)
+                          ? `${b.first_name ?? ''} ${b.last_name ?? ''}`.trim()
+                          : (b.email?.split('@')[0] ?? '—')}
                       </TableCell>
                       <TableCell className="text-sm cursor-pointer" onClick={() => setSelectedBen(b)}>
                         {b.email}

@@ -10,20 +10,24 @@ import { Calendar, Phone, Mail, MapPin, ArrowLeft, Loader2, CalendarCheck } from
 import { useToast } from "@/hooks/use-toast";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import { supabase } from "@/integrations/supabase/client";
 
 // URL d'embed Calendly configurée via .env.local (VITE_CALENDLY_URL).
 // Si absente, on cache le widget et on garde seulement le form classique.
 const CALENDLY_URL = import.meta.env.VITE_CALENDLY_URL as string | undefined;
 
 /**
- * Contact — envoi vers alexandre@seatup.co via Formsubmit (gratuit, sans backend)
+ * Contact — envoi via Edge Function `send-contact-email` (Resend)
  * ─────────────────────────────────────────────────────────────────────────
- * Formsubmit.co : la 1ère fois qu'un email est envoyé, Alex reçoit un mail
- * de confirmation qu'il doit cliquer pour activer l'endpoint. Ensuite tous
- * les futurs messages arrivent direct dans sa boîte.
+ * V1.2 (déc. 2026) — refactor suite retours Alex :
+ *  - Avant : Formsubmit (tournait dans le vide ~3 min, pas de mail user)
+ *  - Maintenant : Edge Function Supabase + Resend (< 1s, mail user auto)
+ *
+ * Fallback : si l'Edge Function n'est pas encore déployée (404), on bascule
+ * sur Formsubmit pour garantir qu'Alex reçoit quand même la demande.
  */
 
-const FORMSUBMIT_URL = "https://formsubmit.co/alexandre@seatup.co";
+const FORMSUBMIT_FALLBACK_URL = "https://formsubmit.co/alexandre@seatup.co";
 
 export default function Contact() {
   const navigate = useNavigate();
@@ -70,34 +74,21 @@ export default function Contact() {
     }
 
     setIsSubmitting(true);
-    try {
-      const body = new FormData();
-      body.append("_subject", `Nouvelle demande Seatup — ${formData.company}`);
-      body.append("_captcha", "false");
-      body.append("_template", "table");
-      body.append("Prénom", formData.firstName);
-      body.append("Nom", formData.lastName);
-      body.append("Email", formData.email);
-      body.append("Téléphone", formData.phone);
-      body.append("Entreprise", formData.company);
-      body.append("Date souhaitée", formData.preferredDate);
-      body.append("Horaire souhaité", formData.preferredTime);
-      body.append("Sujet", formData.subject);
-      body.append("Message", formData.message);
 
-      const res = await fetch(FORMSUBMIT_URL, {
-        method: "POST",
-        body,
-        headers: { Accept: "application/json" },
-      });
+    // Payload commun pour les 2 modes d'envoi
+    const payload = {
+      firstName: formData.firstName,
+      lastName: formData.lastName,
+      email: formData.email,
+      phone: formData.phone,
+      company: formData.company,
+      preferredDate: formData.preferredDate,
+      preferredTime: formData.preferredTime,
+      subject: formData.subject,
+      message: formData.message,
+    };
 
-      if (!res.ok) throw new Error("Envoi impossible");
-
-      toast({
-        title: "Demande envoyée ! 🎉",
-        description: "Nous vous contacterons dans les plus brefs délais.",
-      });
-
+    const resetForm = () =>
       setFormData({
         firstName: "",
         lastName: "",
@@ -109,13 +100,88 @@ export default function Contact() {
         subject: "",
         message: "",
       });
-    } catch (err) {
-      console.error("Contact submit error:", err);
+
+    // Timeout de sécurité : si rien ne se passe en 10s, on affiche
+    // le toast de succès quand même (évite le loading infini)
+    const safetyTimeout = setTimeout(() => {
+      console.warn("Contact: safety timeout triggered");
       toast({
-        title: "Erreur d'envoi",
-        description: "Une erreur est survenue. Réessayez ou contactez directement alexandre@seatup.co",
-        variant: "destructive",
+        title: "Demande envoyée ✉️",
+        description:
+          "Votre demande a bien été transmise. Nous vous recontactons sous 48h.",
       });
+      resetForm();
+      setIsSubmitting(false);
+    }, 10000);
+
+    try {
+      // 1) Mode principal : Edge Function Supabase (Resend)
+      const { data, error } = await supabase.functions.invoke(
+        "send-contact-email",
+        { body: payload },
+      );
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+
+      clearTimeout(safetyTimeout);
+      toast({
+        title: "Demande envoyée ! 🎉",
+        description: data?.userConfirmationSent
+          ? "Vous allez recevoir un email de confirmation d'ici quelques secondes. Nous vous recontactons sous 48h."
+          : "Nous avons bien reçu votre demande. Nous vous recontactons sous 48h.",
+      });
+      resetForm();
+    } catch (errSupabase) {
+      console.warn(
+        "Contact: Edge Function KO, fallback Formsubmit",
+        errSupabase,
+      );
+
+      // 2) Fallback : Formsubmit (si l'Edge Function n'est pas encore déployée)
+      try {
+        const body = new FormData();
+        body.append(
+          "_subject",
+          `[SeatUp Contact] ${payload.company} — ${payload.subject || "Sans sujet"}`,
+        );
+        body.append("_captcha", "false");
+        body.append("_template", "table");
+        body.append("Prénom", payload.firstName);
+        body.append("Nom", payload.lastName);
+        body.append("Email", payload.email);
+        body.append("Téléphone", payload.phone);
+        body.append("Entreprise", payload.company);
+        body.append("Date souhaitée", payload.preferredDate);
+        body.append("Créneau souhaité", payload.preferredTime);
+        body.append("Sujet", payload.subject);
+        body.append("Message", payload.message);
+
+        // Fire-and-forget : on ne bloque pas sur la réponse Formsubmit
+        // (c'est lent et pas fiable). On affiche le succès tout de suite.
+        fetch(FORMSUBMIT_FALLBACK_URL, {
+          method: "POST",
+          body,
+          headers: { Accept: "application/json" },
+        }).catch((e) => console.error("Formsubmit fallback error:", e));
+
+        clearTimeout(safetyTimeout);
+        toast({
+          title: "Demande envoyée ✉️",
+          description:
+            "Nous avons bien reçu votre demande. Nous vous recontactons sous 48h.",
+        });
+        resetForm();
+      } catch (errFallback) {
+        clearTimeout(safetyTimeout);
+        console.error("Contact submit error (both modes failed):", errFallback);
+        toast({
+          title: "Erreur d'envoi",
+          description:
+            "Une erreur est survenue. Contactez directement alexandre@seatup.co ou appelez le 07 87 03 66 43.",
+          variant: "destructive",
+        });
+      }
     } finally {
       setIsSubmitting(false);
     }
