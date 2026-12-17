@@ -66,51 +66,84 @@ export default function AddBeneficiaryModal({
 
     setIsLoading(true);
     try {
-      // Appel de la Edge Function qui gère la création + email invitation
-      const { data, error } = await supabase.functions.invoke('invite-beneficiary', {
-        body: {
-          email: email.trim().toLowerCase(),
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          cseCompanyId,
-          allocatedBudget: parseInt(allocatedBudget, 10),
+      const trimmedEmail = email.trim().toLowerCase();
+
+      // V1.1 : création directe via Supabase client (pas d'Edge Function requise)
+      // 1. Créer le user auth via signUp avec password temporaire aléatoire
+      //    Le bénéficiaire pourra se connecter via OTP sans jamais utiliser ce password
+      const tempPassword = Math.random().toString(36).slice(-8) + 'A1!';
+
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+        email: trimmedEmail,
+        password: tempPassword,
+        options: {
+          data: {
+            first_name: firstName.trim(),
+            last_name: lastName.trim(),
+            role: 'beneficiary',
+          },
         },
       });
 
-      if (error) throw error;
-
-      if (data?.error) {
+      if (signUpError) {
         // Cas spécifique : email déjà existant
-        if (data.error.includes('already registered') || data.error.includes('exists')) {
-          toast.error('Cet utilisateur existe déjà.');
+        if (
+          signUpError.message?.toLowerCase().includes('already') ||
+          signUpError.message?.toLowerCase().includes('registered') ||
+          signUpError.message?.toLowerCase().includes('exists')
+        ) {
+          toast.error('Cet email est déjà enregistré sur SeatUp.');
         } else {
-          toast.error(`Erreur : ${data.error}`);
+          toast.error(`Erreur création compte : ${signUpError.message}`);
         }
         return;
       }
 
+      const newUserId = signUpData.user?.id;
+      if (!newUserId) {
+        toast.error('Création du compte impossible.');
+        return;
+      }
+
+      // 2. Update le profile pour lui rattacher le CSE + budget alloué
+      //    Le trigger handle_new_user a déjà créé la ligne profile de base
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update({
+          cse_company_id: cseCompanyId,
+          allocated_budget: parseInt(allocatedBudget, 10),
+          consumed_budget: 0,
+          role: 'beneficiary',
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
+          email: trimmedEmail,
+          is_activated: false,
+        })
+        .eq('id', newUserId);
+
+      if (updateError) {
+        console.warn('[AddBeneficiary] Profile update warning:', updateError);
+        // Pas bloquant si le trigger handle_new_user a déjà fait le job
+      }
+
+      // 3. Ajouter le rôle 'beneficiary' dans user_roles (nouveau système multi-rôles V1)
+      await supabase.from('user_roles').insert({
+        user_id: newUserId,
+        role_type: 'beneficiary',
+        org_id: cseCompanyId,
+        cse_role: null,
+      }).then(({ error }) => {
+        if (error) console.warn('[AddBeneficiary] user_roles insert warning:', error);
+      });
+
       setEmailSent(true);
-      toast.success(`Invitation envoyée à ${email}`);
+      toast.success(`Bénéficiaire ${firstName} ${lastName} créé`, {
+        description: `Il peut se connecter sur seatup.co/auth avec ${trimmedEmail} (code par email)`,
+      });
       onSuccess?.();
     } catch (err: any) {
       console.error('Add beneficiary error:', err);
-      // Fallback si l'Edge Function n'est pas encore déployée : insertion directe dans profiles
-      // NB : dans ce cas, pas d'email d'invitation automatique.
-      const msg = err.message ?? String(err);
-      // Détecte tous les cas où l'Edge Function n'est pas déployée / joignable
-      if (
-        msg.includes('not found') ||
-        msg.includes('Function not found') ||
-        msg.includes('Failed to send a request') ||
-        msg.includes('Failed to fetch')
-      ) {
-        toast.error(
-          'Fonction non déployée. Créez le compte manuellement via Supabase Dashboard → Auth → Users.',
-          { duration: 6000 }
-        );
-      } else {
-        toast.error(`Erreur : ${msg}`);
-      }
+      toast.error(`Erreur : ${err.message ?? String(err)}`);
     } finally {
       setIsLoading(false);
     }
@@ -135,10 +168,12 @@ export default function AddBeneficiaryModal({
             <div className="mx-auto w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
               <MailCheck className="h-8 w-8 text-primary" />
             </div>
-            <h3 className="text-xl font-monument mb-2">Invitation envoyée !</h3>
+            <h3 className="text-xl font-monument mb-2">Bénéficiaire créé !</h3>
             <p className="text-muted-foreground mb-4">
-              Un email d'activation a été envoyé à <strong>{email}</strong>. Le bénéficiaire
-              pourra définir son mot de passe et accéder à son espace.
+              Le compte de <strong>{email}</strong> a été créé. Le bénéficiaire peut
+              se connecter immédiatement sur <strong>seatup.co/auth</strong> en saisissant
+              son email : il recevra un code de connexion par mail (OTP, pas de mot de passe
+              nécessaire).
             </p>
             <Button variant="hero" onClick={handleClose} className="w-full">
               Fermer

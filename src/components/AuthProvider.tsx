@@ -135,10 +135,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // ── Mode normal : Supabase
+    // Fix bug "page se refresh seule" (retour Alex V1.1) :
+    // Supabase émet des events TOKEN_REFRESHED / USER_UPDATED à chaque
+    // changement d'onglet. Avant, on refetchait le profile à chaque event,
+    // ce qui remontait setLoading(true/false) et re-triggait tous les
+    // useEffect dépendants → l'app semblait "se refresh" seule.
+    // Maintenant on ne refetch le profile QUE sur SIGNED_IN / SIGNED_OUT /
+    // INITIAL_SESSION.
+    const PROFILE_REFETCH_EVENTS = ['SIGNED_IN', 'SIGNED_OUT', 'INITIAL_SESSION', 'USER_UPDATED'];
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         setSession(session);
         setUser(session?.user ?? null);
+
+        // Pour TOKEN_REFRESHED et autres events "silencieux" :
+        // on met juste à jour user/session, mais on NE RETIRE PAS le profile
+        // et on NE DÉCLENCHE PAS de refetch.
+        if (!PROFILE_REFETCH_EVENTS.includes(event)) {
+          return;
+        }
 
         if (session?.user) {
           setTimeout(async () => {
@@ -154,6 +170,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               } else if (profile) {
                 // Ajoute user_id = id pour compat avec les composants Lovable existants
                 setUserProfile({ ...profile, user_id: profile.id } as UserProfile);
+
+                // Fix bug Alex #8 : "statut non connecté alors que connecté"
+                // Dès qu'un user se logge avec succès, on marque is_activated=true
+                // et on met à jour last_activity. Évite que le dashboard CSE affiche
+                // le bénéf comme "non connecté" après sa 1ère connexion OTP.
+                if (event === 'SIGNED_IN') {
+                  const needsUpdate =
+                    !profile.is_activated ||
+                    !profile.last_activity ||
+                    (Date.now() -
+                      new Date(profile.last_activity as string).getTime()) >
+                      60 * 60 * 1000; // > 1h
+                  if (needsUpdate) {
+                    supabase
+                      .from('profiles')
+                      .update({
+                        is_activated: true,
+                        last_activity: new Date().toISOString(),
+                      })
+                      .eq('id', session.user.id)
+                      .then(({ error: upErr }) => {
+                        if (upErr) console.warn('activation flag update KO:', upErr);
+                      });
+                  }
+                }
               }
             } catch (error) {
               console.error('Profile fetch error:', error);

@@ -17,6 +17,10 @@ import MerchantCommunication from "@/pages/MerchantCommunication";
 import MerchantBuyers from "@/pages/MerchantBuyers";
 import SeatupAdminDashboard from "@/pages/admin/SeatupAdminDashboard";
 import ClubOnboarding from "@/pages/admin/ClubOnboarding";
+import CseDetailPage from "@/pages/admin/CseDetailPage";
+import OrganizerDetailPage from "@/pages/admin/OrganizerDetailPage";
+import MyProfile from "@/pages/MyProfile";
+import CseAdminsManagement from "@/pages/CseAdminsManagement";
 import Dashboard from "@/pages/Dashboard";
 import BeneficiaryHome from "@/pages/BeneficiaryHome";
 import { EventDetail } from "@/pages/EventDetail";
@@ -62,6 +66,10 @@ const App = () => (
             <Route path="/admin/marchand/acheteurs" element={<MerchantBuyers />} />
             <Route path="/admin/seatup" element={<SeatupAdminDashboard />} />
             <Route path="/admin/seatup/onboard-club" element={<ClubOnboarding />} />
+            <Route path="/admin/seatup/cse/:id" element={<CseDetailPage />} />
+            <Route path="/admin/seatup/organizer/:id" element={<OrganizerDetailPage />} />
+            <Route path="/mon-profil" element={<MyProfile />} />
+            <Route path="/dashboard/cse/admins" element={<CseAdminsManagement />} />
             <Route path="/home" element={<BeneficiaryHome />} />
             <Route path="/team" element={<TeamPage />} />
             <Route path="/groups" element={<GroupsPage />} />

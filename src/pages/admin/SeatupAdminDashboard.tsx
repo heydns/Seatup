@@ -40,7 +40,11 @@ import {
   Euro,
   ChevronRight,
   Plus,
+  Eye,
+  User,
+  Briefcase,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/components/AuthProvider';
 import { useUserRoles } from '@/contexts/UserRolesContext';
@@ -310,6 +314,92 @@ const SeatupAdminDashboard = () => {
             </Button>
           </div>
 
+          {/* ─── Modes démo (impersonate pour prospection) ─── */}
+          <Card className="border-dashed">
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <div>
+                  <h3 className="font-monument text-sm flex items-center gap-2">
+                    <Eye className="h-4 w-4 text-primary" />
+                    Modes démo (pour prospection)
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Se mettre dans la peau d'un utilisateur pour faire une démo. Les données affichées sont fake.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => {
+                      try {
+                        localStorage.setItem('seatup_demo_role', 'beneficiary');
+                        toast.success('Mode Bénéficiaire activé — rechargement…');
+                        setTimeout(() => (window.location.href = '/home'), 500);
+                      } catch {
+                        toast.error('Impossible d\'activer le mode démo');
+                      }
+                    }}
+                  >
+                    <User className="h-3 w-3" />
+                    Bénéficiaire
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => {
+                      try {
+                        localStorage.setItem('seatup_demo_role', 'cse_admin');
+                        toast.success('Mode CSE Admin activé — rechargement…');
+                        setTimeout(() => (window.location.href = '/dashboard'), 500);
+                      } catch {
+                        toast.error('Impossible d\'activer le mode démo');
+                      }
+                    }}
+                  >
+                    <Briefcase className="h-3 w-3" />
+                    CSE Admin
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => {
+                      try {
+                        localStorage.setItem('seatup_demo_role', 'organizer_admin');
+                        toast.success('Mode Organisateur activé — rechargement…');
+                        setTimeout(() => (window.location.href = '/dashboard'), 500);
+                      } catch {
+                        toast.error('Impossible d\'activer le mode démo');
+                      }
+                    }}
+                  >
+                    <Building2 className="h-3 w-3" />
+                    Organisateur
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => {
+                      try {
+                        localStorage.removeItem('seatup_demo_role');
+                        toast.success('Mode démo désactivé — retour à ton compte');
+                        setTimeout(() => (window.location.href = '/admin/seatup'), 500);
+                      } catch {
+                        toast.error('Impossible de désactiver');
+                      }
+                    }}
+                  >
+                    ✕ Quitter démo
+                  </Button>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
           {/* ─── Stats globales ──────────────────────────────── */}
           {stats && (
             <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
@@ -376,7 +466,7 @@ const SeatupAdminDashboard = () => {
                         <TableRow
                           key={cse.id}
                           className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => openCseDetail(cse)}
+                          onClick={() => navigate(`/admin/seatup/cse/${cse.id}`)}
                         >
                           <TableCell className="font-medium">{cse.name}</TableCell>
                           <TableCell className="text-right">{cse.beneficiariesCount}</TableCell>
@@ -443,7 +533,7 @@ const SeatupAdminDashboard = () => {
                         <TableRow
                           key={orga.id}
                           className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => openOrgaDetail(orga)}
+                          onClick={() => navigate(`/admin/seatup/organizer/${orga.id}`)}
                         >
                           <TableCell className="font-medium">{orga.name}</TableCell>
                           <TableCell>

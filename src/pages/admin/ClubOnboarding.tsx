@@ -47,12 +47,13 @@ import { useUserRoles } from '@/contexts/UserRolesContext';
 import { Header } from '@/components/Header';
 import { toast } from 'sonner';
 
-// 4 modes d'intégration — alignés sur la stratégie clubs d'Alex (nov 2026)
-// api              = Chemin A : club avec API billetterie accessible (ex Tickie) → sync + redirect
-// embedded_iframe  = Chemin B : club avec billetterie intégrable en iframe (V1.5 — attend confirmation Tickie)
-// self_managed     = Chemin C : club sans prestataire adapté → admin saisit ses events dans SeatUp
-// consignment      = Chemin D : dépôt-vente → club donne les billets gratos, on paye les vendus post-event
-type Mode = 'api' | 'embedded_iframe' | 'self_managed' | 'consignment';
+// 5 modes d'intégration — alignés sur la stratégie clubs d'Alex (nov 2026)
+// api              = A : club avec API billetterie accessible (ex Tickie) → sync + redirect auto
+// embedded_iframe  = B : club avec billetterie intégrable en iframe (V1.5 — attend confirmation Tickie)
+// external_link    = C : club avec billetterie EN LIGNE MAIS SANS API → events saisis manuellement par SeatUp admin avec lien externe (nouveau V1.1 selon #17 Alex)
+// self_managed     = D : club sans prestataire adapté → admin saisit ses events dans SeatUp (checkout SeatUp)
+// consignment      = E : dépôt-vente → club donne les billets gratos, on paye les vendus post-event
+type Mode = 'api' | 'embedded_iframe' | 'external_link' | 'self_managed' | 'consignment';
 
 const SPORTS = [
   'Football',
@@ -100,6 +101,10 @@ interface FormData {
   // Step 3 — Mode B (Embedded iframe) — V1.5
   iframePartner: string;
   iframeNote: string;
+
+  // Step 3 — Mode C (External link : billetterie sans API)
+  externalBilletterieUrl: string;
+  externalBilletterieNote: string;
 }
 
 const initialData: FormData = {
@@ -117,6 +122,8 @@ const initialData: FormData = {
   consignmentNote: '',
   iframePartner: '',
   iframeNote: '',
+  externalBilletterieUrl: '',
+  externalBilletterieNote: '',
 };
 
 const randomTempPassword = () => {
@@ -193,6 +200,10 @@ const ClubOnboarding = () => {
   const step3Valid = (() => {
     if (data.mode === 'api') return !!data.apiPartner;
     if (data.mode === 'embedded_iframe') return !!data.iframePartner;
+    if (data.mode === 'external_link') {
+      const u = data.externalBilletterieUrl.trim();
+      return !!u && /^https?:\/\//.test(u);
+    }
     if (data.mode === 'self_managed')
       return (
         data.adminEmail.trim() &&
@@ -209,17 +220,44 @@ const ClubOnboarding = () => {
     setIsSubmitting(true);
     try {
       // 1. Créer l'organizer
-      const { data: organizer, error: orgError } = await supabase
+      // Payload complet (si migration v1-bugs appliquée)
+      const fullPayload: any = {
+        name: data.name.trim(),
+        organization_name: data.name.trim(), // compat colonne legacy
+        sport: data.sport,
+        description: data.description.trim() || null,
+        city: data.city.trim() || null,
+        logo_url: data.logoUrl.trim() || null,
+      };
+
+      let organizer: { id: string } | null = null;
+      let orgError: any = null;
+
+      // 1er essai : payload complet
+      const firstTry = await supabase
         .from('organizers')
-        .insert({
-          name: data.name.trim(),
-          sport: data.sport,
-          description: data.description.trim() || null,
-          city: data.city.trim() || null,
-          logo_url: data.logoUrl.trim() || null,
-        })
+        .insert(fullPayload)
         .select('id')
         .single();
+
+      organizer = firstTry.data;
+      orgError = firstTry.error;
+
+      // Fallback 1 : si colonne manquante (ex: city, logo_url, sport) → retry
+      // avec un payload minimal (compat ancienne schema pré-migration v1-bugs)
+      if (orgError && /column .* does not exist/i.test(orgError.message || '')) {
+        console.warn('[Onboarding] Column missing, retry with minimal payload:', orgError.message);
+        toast.warning('Migration DB partielle détectée, utilisation du payload de base', {
+          description: 'Lance supabase-fix-v1-bugs.sql pour profiter de tous les champs.',
+        });
+        const minimalPayload: any = {
+          organization_name: data.name.trim(),
+          description: data.description.trim() || null,
+        };
+        const retry = await supabase.from('organizers').insert(minimalPayload).select('id').single();
+        organizer = retry.data;
+        orgError = retry.error;
+      }
 
       if (orgError || !organizer) {
         console.error('[Onboarding] Organizer creation error:', orgError);
@@ -432,10 +470,18 @@ const ClubOnboarding = () => {
                   bestFor="Clubs pros, intégration propre (en attente confirmation Tickie)"
                 />
                 <ModeTile
+                  active={data.mode === 'external_link'}
+                  onClick={() => update('mode', 'external_link')}
+                  icon={<Globe className="h-5 w-5" />}
+                  title="C. Billetterie en ligne SANS API"
+                  description="Le club a sa propre billetterie en ligne mais pas d'API accessible. SeatUp affiche l'event + redirect vers leur page billetterie (lien externe)."
+                  bestFor="Clubs avec billetterie internet basique, sans intégration tech"
+                />
+                <ModeTile
                   active={data.mode === 'self_managed'}
                   onClick={() => update('mode', 'self_managed')}
                   icon={<Users className="h-5 w-5" />}
-                  title="C. Saisie par le club"
+                  title="D. Saisie par le club"
                   description="On crée un compte admin pour le club qui saisit ses events directement dans SeatUp via notre wizard."
                   bestFor="Clubs sans prestataire billetterie adapté"
                 />
@@ -443,7 +489,7 @@ const ClubOnboarding = () => {
                   active={data.mode === 'consignment'}
                   onClick={() => update('mode', 'consignment')}
                   icon={<Package className="h-5 w-5" />}
-                  title="D. Dépôt-vente (pas d'achat de stock)"
+                  title="E. Dépôt-vente (pas d'achat de stock)"
                   description="Le club nous donne les billets gratuitement. Post-event, on règle au club UNIQUEMENT les billets vendus. Zéro risque de trésorerie pour SeatUp."
                   bestFor="SULF / Paris 92 / petits clubs — modèle sans engagement"
                 />
@@ -466,6 +512,7 @@ const ClubOnboarding = () => {
                 <CardDescription>
                   {data.mode === 'api' && 'Détails de l\'API billetterie'}
                   {data.mode === 'embedded_iframe' && 'Partenaire billetterie compatible iframe (V1.5)'}
+                  {data.mode === 'external_link' && 'URL de la billetterie externe du club'}
                   {data.mode === 'self_managed' && 'Compte admin à créer pour le club'}
                   {data.mode === 'consignment' && 'Note interne sur le deal dépôt-vente'}
                 </CardDescription>
@@ -600,7 +647,48 @@ const ClubOnboarding = () => {
                   </>
                 )}
 
-                {/* ─── Mode D : Dépôt-vente (consignment) ───────── */}
+                {/* ─── Mode C : Billetterie externe sans API ───────── */}
+                {data.mode === 'external_link' && (
+                  <>
+                    <Alert>
+                      <Info className="h-4 w-4" />
+                      <AlertDescription>
+                        Le club a une billetterie en ligne mais pas d'API accessible.
+                        SeatUp va afficher ses events dans le catalogue et, au clic sur
+                        "Réserver", rediriger vers l'URL de billetterie fournie.
+                        <br /><br />
+                        Les events seront <strong>saisis manuellement</strong> par un
+                        Super Admin SeatUp (via le dashboard organizer du club), avec
+                        pour chaque event un lien externe vers la billetterie.
+                      </AlertDescription>
+                    </Alert>
+
+                    <div className="space-y-2">
+                      <Label>URL de la billetterie du club <span className="text-destructive">*</span></Label>
+                      <Input
+                        type="url"
+                        value={data.externalBilletterieUrl}
+                        onChange={(e) => update('externalBilletterieUrl', e.target.value)}
+                        placeholder="https://billetterie.monclub.fr"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Doit commencer par http:// ou https://
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>Note mémo (optionnel)</Label>
+                      <Textarea
+                        value={data.externalBilletterieNote}
+                        onChange={(e) => update('externalBilletterieNote', e.target.value)}
+                        placeholder="Ex : Contact club Jean Dupont pour récupérer les nouveaux events chaque semaine. Prix négocié : -15% pour les salariés CSE."
+                        rows={3}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* ─── Mode E : Dépôt-vente (consignment) ───────── */}
                 {data.mode === 'consignment' && (
                   <>
                     <Alert>
@@ -695,8 +783,9 @@ const ClubOnboarding = () => {
                     <p><strong>Mode :</strong> {
                       data.mode === 'api' ? 'A. API billetterie accessible' :
                       data.mode === 'embedded_iframe' ? 'B. Billetterie intégrable (iframe) — V1.5' :
-                      data.mode === 'self_managed' ? 'C. Saisie par le club' :
-                      'D. Dépôt-vente'
+                      data.mode === 'external_link' ? 'C. Billetterie externe sans API' :
+                      data.mode === 'self_managed' ? 'D. Saisie par le club' :
+                      'E. Dépôt-vente'
                     }</p>
                   </div>
                 </div>
@@ -811,7 +900,33 @@ const ClubOnboarding = () => {
                   </Alert>
                 )}
 
-                {/* Mode D : dépôt-vente (consignment) */}
+                {/* Mode C : billetterie externe sans API */}
+                {data.mode === 'external_link' && (
+                  <Alert>
+                    <Globe className="h-4 w-4" />
+                    <AlertDescription className="text-xs space-y-2">
+                      <p className="font-semibold">Prochaines étapes :</p>
+                      <ol className="list-decimal list-inside space-y-1">
+                        <li>Récupérer la liste des events du club (titre, date, lieu, prix, stock)</li>
+                        <li>Pour chaque event, le créer dans le dashboard organizer SeatUp (connecte-toi en SpaceSwitcher sur ce club) avec :
+                          <ul className="list-disc list-inside ml-4 mt-1">
+                            <li><code className="bg-white px-1 rounded">mode_distribution = 'checkout_external'</code></li>
+                            <li><code className="bg-white px-1 rounded">external_url</code> = lien billetterie de l'event précis</li>
+                          </ul>
+                        </li>
+                        <li>Mettre en place un rappel pour récupérer les nouveaux events à chaque semaine/mois</li>
+                      </ol>
+                      <p className="pt-2 border-t">
+                        <strong>URL billetterie :</strong> {data.externalBilletterieUrl}
+                      </p>
+                      {data.externalBilletterieNote && (
+                        <p><strong>Note :</strong> {data.externalBilletterieNote}</p>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                {/* Mode E : dépôt-vente (consignment) */}
                 {data.mode === 'consignment' && (
                   <Alert>
                     <Package className="h-4 w-4" />
