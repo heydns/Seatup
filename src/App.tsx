@@ -26,6 +26,7 @@ import GroupsPage from "@/pages/GroupsPage";
 import Index from "./pages/Index";
 import Contact from "./pages/Contact";
 import NotFound from "./pages/NotFound";
+import { DemoSwitcher } from "@/components/DemoSwitcher";
 
 const queryClient = new QueryClient();
 
@@ -60,6 +61,8 @@ const App = () => (
             <Route path="*" element={<NotFound />} />
           </Routes>
           {/* <AuthDebug /> */}
+          {/* DemoSwitcher : affiche le switch flottant bas-droite pour la démo pitch */}
+          <DemoSwitcher />
         </BrowserRouter>
       </TooltipProvider>
       </ReservationsProvider>
