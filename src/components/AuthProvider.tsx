@@ -38,6 +38,9 @@ interface UserProfile {
   created_at: string;
   updated_at: string;
   avatar_url: string | null;
+  // Rattachements pour dashboards CSE / Organizer en mode démo
+  cse_company_id?: string | null;
+  organizer_id?: string | null;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -57,6 +60,11 @@ export const useAuth = () => {
 const DEMO_KEY = 'seatup_demo_role';
 type DemoRole = 'beneficiary' | 'cse_admin' | 'organizer_admin';
 
+// UUIDs des entités démo insérées dans Supabase via migration SQL
+// (cf. seed demo SeatUp.fr : CSE Orus Demo + Organizer PSG Demo)
+const DEMO_CSE_ID = '11111111-1111-1111-1111-111111111111';
+const DEMO_ORGANIZER_ID = '22222222-2222-2222-2222-222222222222';
+
 const DEMO_PROFILES: Record<DemoRole, UserProfile> = {
   beneficiary: {
     id: 'demo-ben-1',
@@ -69,6 +77,7 @@ const DEMO_PROFILES: Record<DemoRole, UserProfile> = {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     avatar_url: null,
+    cse_company_id: DEMO_CSE_ID,
   },
   cse_admin: {
     id: 'demo-cse-1',
@@ -81,6 +90,7 @@ const DEMO_PROFILES: Record<DemoRole, UserProfile> = {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     avatar_url: null,
+    cse_company_id: DEMO_CSE_ID,
   },
   organizer_admin: {
     id: 'demo-org-1',
@@ -93,6 +103,7 @@ const DEMO_PROFILES: Record<DemoRole, UserProfile> = {
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     avatar_url: null,
+    organizer_id: DEMO_ORGANIZER_ID,
   },
 };
 
