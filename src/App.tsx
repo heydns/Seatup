@@ -34,8 +34,28 @@ import GroupsPage from "@/pages/GroupsPage";
 import Index from "./pages/Index";
 import Contact from "./pages/Contact";
 import NotFound from "./pages/NotFound";
+import { DemoSwitcher } from "@/components/DemoSwitcher";
 
 const queryClient = new QueryClient();
+
+/**
+ * Détecte si on est sur l'env DÉMO (seatup.fr) vs PROD (seatup.co).
+ * Le DemoSwitcher et les fake data ne s'affichent qu'en mode démo.
+ * Localhost = démo par défaut pour faciliter le dev.
+ */
+const isDemoMode = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return (
+    host.endsWith('.fr') ||
+    host === 'seatup.fr' ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.vercel.app') // preview deployments Vercel
+  );
+};
+
+const DEMO_MODE = isDemoMode();
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
@@ -76,6 +96,9 @@ const App = () => (
             <Route path="*" element={<NotFound />} />
           </Routes>
           {/* <AuthDebug /> */}
+          {/* DemoSwitcher : visible uniquement sur seatup.fr (démo pitch
+              prospects) et localhost. Caché sur seatup.co (prod). */}
+          {DEMO_MODE && <DemoSwitcher />}
         </BrowserRouter>
       </TooltipProvider>
       </ReservationsProvider>
